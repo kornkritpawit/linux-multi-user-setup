@@ -1,0 +1,11 @@
+[Unit]
+Description=Orca Mobile VPN proxy for SSH workspaces
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/bin/orca-mobile-proxy.py @VPN_IP@
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+# ติดตั้งที่ /etc/sudoers.d/nginx-operators (root:root 0440) ชื่อไฟล์ห้ามมีจุด
+# ปลอดภัยเฉพาะเมื่อสมาชิกกลุ่มนี้เขียน config ของ nginx ไม่ได้
+Cmnd_Alias NGINX_OPS = /usr/sbin/nginx -t, \
+                       /usr/bin/systemctl reload nginx, \
+                       /usr/local/sbin/certbot-webroot
+%nginx-operators ALL=(root) NOPASSWD: NGINX_OPS

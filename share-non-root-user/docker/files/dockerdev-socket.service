@@ -1,0 +1,18 @@
+# ติดตั้งที่ /etc/systemd/system/dockerdev-socket.service
+# เปิด socket ของ rootless Docker (บัญชี dockerdev) ให้กลุ่ม dockershare
+[Unit]
+Description=Shared rootless Docker socket for group dockershare
+
+[Service]
+User=dockerdev
+Group=dockershare
+RuntimeDirectory=dockerdev
+RuntimeDirectoryMode=0750
+# -t: รอคำตอบหลัง client ปิดฝั่งส่ง ค่าเริ่มต้น 0.5 วินาทีทำให้ output ของ "docker run -i" หาย
+ExecStart=/bin/sh -c 'exec socat -t 86400 UNIX-LISTEN:/run/dockerdev/docker.sock,fork,unlink-early,mode=0660 UNIX-CONNECT:/run/user/$$(id -u)/docker.sock'
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

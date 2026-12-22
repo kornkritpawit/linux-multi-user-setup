@@ -1,0 +1,17 @@
+# ติดตั้งที่ ~herdrshare/.config/systemd/user/herdr-share.service
+[Unit]
+Description=Shared Herdr session
+
+[Service]
+WorkingDirectory=/workspace
+Environment=HERDR_SESSION=share
+Environment=HERDR_STARTUP_CWD=/workspace
+Environment=TERM=xterm-256color
+Environment=LANG=C.UTF-8
+ExecStart=%h/.local/bin/herdr server
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

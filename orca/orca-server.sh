@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# Orca server (server-only package) for a multi-user headless Linux host.
+# Tested on Ubuntu 24.04 x86_64 only. Rocky/Alma: untested; open each port
+# in firewalld yourself and check SELinux (see README.md next to this script).
+#
+# One shared, read-only install in /opt/orca-server/<version>, with a
+# `current` symlink. Each Linux user gets their own systemd user unit,
+# own data root (~/.config/orca), own port, and own pairing codes.
+# The SSH-managed runtime that desktop Orca installs (~/.orca, ~/.orca-remote)
+# is left alone, so SSH targets keep working next to the server.
+#
+# Admin (sudo):
+#   orca-server.sh install-binary [--version V] [--sha256 HEX]
+#   orca-server.sh setup  USER [--port P] [--interface IF] [--bind IP] [--pairing-address A]
+#   orca-server.sh remove USER [--purge]
+#   orca-server.sh update [--version V] [--sha256 HEX]   # switch version, restart all
+#   orca-server.sh list
+#   orca-server.sh pair   USER [--mobile]                # code for that user
+#
+# Any user, for their own server (no sudo):
+#   orca-server.sh pair [--mobile]
+#   orca-server.sh devices | revoke DEVICE_ID | status | restart | logs
+set -euo pipefail
+
+DEFAULT_VERSION="1.4.310"
+DEFAULT_SHA256_X64="3625836afe41d7b28acff6ef5610261963e7de4613a8aeec3dba2ed6f87668ff"
+PREFIX="/opt/orca-server"
+BIN="$PREFIX/current/bin/orca-ide"
+UNIT="orca-serve.service"
+PORT_BASE=6800            # port = PORT_BASE + uid - 999  (uid 1000 -> 6801)
+LINK="/usr/local/bin/orca-server"
+
+die()  { echo "error: $*" >&2; exit 1; }
+info() { echo "==> $*"; }
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "'$1' must run as root (sudo)"; }
+
+asset_name() {
+    case "$(uname -m)" in
+        x86_64|amd64)  echo "orca-server-linux-x64.tar.gz" ;;
+        aarch64|arm64) echo "orca-server-linux-arm64.tar.gz" ;;
+        *) die "unsupported CPU: $(uname -m)" ;;
+    esac
+}
+
+interface_address() {
+    ip -4 -o addr show dev "$1" 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}'
+}
+
+# The only WireGuard interface if there is one, else the default route's source.
+default_address() {
+    local ip="" wg
+    wg=$(ip -o link show type wireguard 2>/dev/null | awk -F': ' '{print $2}')
+    [ "$(wc -w <<<"$wg")" -le 1 ] || die "several WireGuard interfaces ($(echo $wg)); pass --interface"
+    [ -z "$wg" ] || ip=$(interface_address "$wg")
+    [ -n "$ip" ] || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')
+    [ -n "$ip" ] || die "cannot detect an address; pass --pairing-address"
+    echo "$ip"
+}
+
+user_home() { getent passwd "$1" | cut -d: -f6; }
+
+# Run a command as USER with a working `systemctl --user` (needs linger).
+as_user() {
+    local user=$1; shift
+    local uid home
+    uid=$(id -u "$user"); home=$(user_home "$user")
+    runuser -u "$user" -- env -i \
+        HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash \
+        PATH="$(user_path "$user")" \
+        XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        ORCA_USER_DATA_PATH="$home/.config/orca" \
+        "$@"
+}
+
+# The user's interactive PATH (includes nvm/bun set up in ~/.bashrc); the
+# service unit copies whatever PATH it sees. Timeout guards against a .bashrc
+# that blocks; fall back to the login PATH.
+user_path() {
+    local home p
+    home=$(user_home "$1")
+    p=$(runuser -u "$1" -- env -i HOME="$home" USER="$1" TERM=dumb \
+        timeout 10 bash -ic 'printf "\n__PATH__=%s\n" "$PATH"' </dev/null 2>/dev/null |
+        sed -n 's/^__PATH__=//p' | tail -1 || true)
+    [ -n "$p" ] || p=$(runuser -u "$1" -- env -i HOME="$home" USER="$1" bash -lc 'printf %s "$PATH"' 2>/dev/null || true)
+    echo "${p:-/usr/local/bin:/usr/bin:/bin}"
+}
+
+# ---------------------------------------------------------------- binary
+
+github_sha256() {
+    local version=$1 asset=$2
+    curl -fsSL "https://api.github.com/repos/stablyai/orca/releases/tags/v$version" |
+        python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin)["assets"] if x["name"]==sys.argv[1]]; print(a[0]["digest"].split(":",1)[1] if a and a[0].get("digest") else "")' "$asset"
+}
+
+cmd_install_binary() {
+    need_root install-binary
+    local version=$DEFAULT_VERSION sha=""
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --version) version=${2#v}; shift 2 ;;
+            --sha256)  sha=$2; shift 2 ;;
+            *) die "unknown option: $1" ;;
+        esac
+    done
+    local asset; asset=$(asset_name)
+    if [ -z "$sha" ]; then
+        if [ "$version" = "$DEFAULT_VERSION" ] && [ "$asset" = "orca-server-linux-x64.tar.gz" ]; then
+            sha=$DEFAULT_SHA256_X64
+        else
+            info "fetching sha256 for v$version from GitHub"
+            sha=$(github_sha256 "$version" "$asset")
+            [ -n "$sha" ] || die "no sha256 published for $asset v$version; pass --sha256"
+        fi
+    fi
+
+    local dest="$PREFIX/$version"
+    if [ -x "$dest/bin/orca-ide" ]; then
+        info "v$version already installed at $dest"
+    else
+        install -d -m 0755 "$PREFIX"
+        local stage; stage=$(mktemp -d "$PREFIX/.stage.XXXXXX")
+        info "downloading $asset v$version"
+        curl -fsSL --retry 2 "https://github.com/stablyai/orca/releases/download/v$version/$asset" -o "$stage/$asset"
+        echo "$sha  $stage/$asset" | sha256sum -c - >/dev/null || die "sha256 mismatch"
+        mkdir "$stage/server"
+        tar -xzf "$stage/$asset" -C "$stage/server" --strip-components=1 --no-same-owner
+        [ -x "$stage/server/bin/orca-ide" ] || die "archive has no bin/orca-ide"
+        chown -R root:root "$stage/server"; chmod -R go-w,a+rX "$stage/server"
+        mv -T "$stage/server" "$dest"
+        rm -rf "$stage"
+    fi
+    ln -sfn "$version" "$PREFIX/current"
+    # A copy, not a symlink: other users can't traverse the admin's home.
+    [ "$(readlink -f "$0")" = "$LINK" ] || install -m 0755 "$(readlink -f "$0")" "$LINK"
+    info "current -> v$("$BIN" --version)   (command: orca-server)"
+}
+
+# ---------------------------------------------------------------- per user
+
+cmd_setup() {
+    need_root setup
+    local user=${1:-}; [ -n "$user" ] || die "usage: setup USER [--port P] [--interface IF] [--bind IP] [--pairing-address A]"
+    shift
+    id "$user" >/dev/null 2>&1 || die "no such user: $user"
+    local uid; uid=$(id -u "$user")
+    local port=$((PORT_BASE + uid - 999)) address="" bind=""
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --port) port=$2; shift 2 ;;
+            --interface) address=$(interface_address "$2" || true); [ -n "$address" ] || die "no IPv4 address on $2"; shift 2 ;;
+            --bind) bind=$2; shift 2 ;;
+            --pairing-address) address=$2; shift 2 ;;
+            *) die "unknown option: $1" ;;
+        esac
+    done
+    address=${address:-$(default_address)}
+    bind=${bind:-$address}
+
+    [ -x "$BIN" ] || cmd_install_binary
+
+    # Port must be free, unless it's this user's own running server.
+    local owner
+    owner=$(ss -H -ltnp "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)
+    if [ -n "$owner" ] && [ "$(ps -o user= -p "$owner" | tr -d ' ')" != "$user" ]; then
+        die "port $port is used by $(ps -o user=,args= -p "$owner" | cut -c1-80); pass --port"
+    fi
+
+    if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != "yes" ]; then
+        info "enabling linger for $user"
+        loginctl enable-linger "$user"
+    fi
+    local i; for i in $(seq 50); do [ -S "/run/user/$uid/bus" ] && break; sleep 0.2; done
+    [ -S "/run/user/$uid/bus" ] || die "user manager for $user did not start"
+
+    info "installing $UNIT for $user  (bind $bind:$port, pairing address $address)"
+    as_user "$user" "$BIN" serve service install --command "$BIN" \
+        --port "$port" --bind "$bind" --pairing-address "$address" --refuse-public
+    as_user "$user" systemctl --user enable --now "$UNIT" >/dev/null 2>&1 || true
+
+    for i in $(seq 60); do
+        ss -H -ltn "sport = :$port" | grep -q . && break; sleep 1
+    done
+    ss -H -ltn "sport = :$port" | grep -q . || die "server for $user is not listening on $port; see: orca-server logs (as $user)"
+    info "ready. Pair a phone:  sudo orca-server pair $user --mobile   (or as $user: orca-server pair --mobile)"
+}
+
+cmd_remove() {
+    need_root remove
+    local user=${1:-}; [ -n "$user" ] || die "usage: remove USER [--purge]"
+    id "$user" >/dev/null 2>&1 || die "no such user: $user"
+    local purge=no; [ "${2:-}" = "--purge" ] && purge=yes
+    local home; home=$(user_home "$user")
+    if [ -S "/run/user/$(id -u "$user")/bus" ]; then
+        as_user "$user" "$BIN" serve service uninstall || as_user "$user" systemctl --user disable --now "$UNIT" || true
+    fi
+    # As the user, so a symlink in their home cannot redirect a root delete.
+    runuser -u "$user" -- rm -f -- "$home/.config/systemd/user/$UNIT"
+    if [ "$purge" = yes ]; then
+        info "deleting $home/.config/orca"
+        runuser -u "$user" -- rm -rf -- "$home/.config/orca"
+    fi
+    info "removed server for $user (linger left as is)"
+}
+
+cmd_list() {
+    need_root list
+    printf '%-10s %-22s %-10s %s\n' USER LISTEN STATE VERSION
+    local f user port bind state
+    for f in /home/*/.config/systemd/user/$UNIT; do
+        [ -f "$f" ] || continue
+        user=$(stat -c %U "$f")
+        port=$(grep -o -- '--port [0-9]*' "$f" | cut -d' ' -f2)
+        bind=$(grep -o -- '--bind [^ ]*' "$f" | cut -d' ' -f2)
+        state=$(systemctl --user -M "$user@" is-active "$UNIT" 2>/dev/null || true)
+        printf '%-10s %-22s %-10s %s\n' "$user" "$bind:$port" "${state:-unknown}" "$(readlink "$PREFIX/current")"
+    done
+}
+
+cmd_update() {
+    need_root update
+    cmd_install_binary "$@"
+    local f user
+    for f in /home/*/.config/systemd/user/$UNIT; do
+        [ -f "$f" ] || continue
+        user=$(stat -c %U "$f")
+        info "restarting $user"
+        systemctl --user -M "$user@" restart "$UNIT" || echo "  (failed for $user)"
+    done
+}
+
+# Commands a user runs against their own server. Unset the variables an Orca
+# SSH terminal sets, or the CLI would talk to the SSH runtime instead.
+self_cli() {
+    [ -x "$BIN" ] || die "Orca server is not installed; ask an admin: sudo orca-server setup $(id -un)"
+    env -u ORCA_RUNTIME_SOURCE_ID -u ORCA_RUNTIME_SOURCE_INCARNATION -u ORCA_RUNTIME_SOURCE_PROFILE_PATH \
+        ORCA_USER_DATA_PATH="$HOME/.config/orca" "$BIN" "$@"
+}
+
+unit_address() {
+    grep -o -- '--pairing-address [^ ]*' "$1/.config/systemd/user/$UNIT" 2>/dev/null | cut -d' ' -f2
+}
+
+cmd_pair() {
+    if [ "$(id -u)" -eq 0 ] && [ -n "${1:-}" ] && [ "${1#-}" = "$1" ]; then
+        local user=$1; shift
+        local addr; addr=$(unit_address "$(user_home "$user")")
+        [ -n "$addr" ] || die "$user has no Orca server; run: sudo orca-server setup $user"
+        as_user "$user" "$BIN" pair "$@" --address "$addr" --environment local
+        return
+    fi
+    local addr; addr=$(unit_address "$HOME")
+    [ -n "$addr" ] || die "you have no Orca server; ask an admin: sudo orca-server setup $(id -un)"
+    # Only accounts with the SSH mobile proxy enabled opt into this route.
+    if [[ " $* " == *" --mobile "* ]] && [ -L "$HOME/.config/systemd/user/default.target.wants/orca-mobile-ssh.service" ]; then
+        XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user is-active --quiet orca-mobile-ssh.service || die "SSH mobile proxy is down"
+        env -u ORCA_RUNTIME_SOURCE_ID -u ORCA_RUNTIME_SOURCE_INCARNATION -u ORCA_RUNTIME_SOURCE_PROFILE_PATH \
+            -u ORCA_PAIRING_CODE -u ORCA_ENVIRONMENT ORCA_USER_DATA_PATH="$HOME/.orca" \
+            "$BIN" pair "$@" --address "$addr" --environment local
+        return
+    fi
+    self_cli pair "$@" --address "$addr" --environment local
+}
+
+usage() { sed -n '2,22p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//'; }
+
+cmd=${1:-help}; [ $# -gt 0 ] && shift
+case $cmd in
+    install-binary) cmd_install_binary "$@" ;;
+    setup)   cmd_setup "$@" ;;
+    remove)  cmd_remove "$@" ;;
+    update)  cmd_update "$@" ;;
+    list)    cmd_list ;;
+    pair)    cmd_pair "$@" ;;
+    devices) self_cli pair devices --environment local ;;
+    revoke)  [ -n "${1:-}" ] || die "usage: revoke DEVICE_ID"; self_cli pair revoke "$1" --environment local ;;
+    status)  self_cli status --environment local; systemctl --user --no-pager status "$UNIT" | head -5 ;;
+    restart) systemctl --user restart "$UNIT" ;;
+    logs)    journalctl --user -u "$UNIT" -n 100 --no-pager ;;
+    help|-h|--help) usage ;;
+    *) usage; exit 1 ;;
+esac

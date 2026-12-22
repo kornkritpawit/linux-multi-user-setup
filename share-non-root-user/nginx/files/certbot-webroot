@@ -1,0 +1,41 @@
+#!/bin/bash -p
+# ออก cert ผ่าน webroot โดยรับเฉพาะชื่อ domain จากผู้เรียก
+# ติดตั้งที่ /usr/local/sbin/certbot-webroot (root:root 0755)
+#
+#   sudo /usr/local/sbin/certbot-webroot app.example.com [www.example.com ...]
+#   sudo /usr/local/sbin/certbot-webroot --list
+#
+# ไม่ให้ sudo certbot ตรง ๆ เพราะ --pre-hook/--post-hook/--deploy-hook
+# และ --config รันคำสั่งหรืออ่าน config ที่ผู้เรียกกำหนดเองในนาม root ได้
+set -euo pipefail
+export LC_ALL=C
+
+WEBROOT=/var/www/acme
+LABEL='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+TLD='[a-z]([a-z0-9-]{0,61}[a-z0-9])'
+
+die() { echo "certbot-webroot: $*" >&2; exit 2; }
+
+# HOME=/root กันไม่ให้ certbot อ่าน ~/.config/letsencrypt/cli.ini ของผู้เรียก
+run_certbot() {
+    exec env -i HOME=/root LC_ALL=C \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin \
+        certbot "$@"
+}
+
+[ $# -gt 0 ] || die "usage: certbot-webroot DOMAIN [DOMAIN ...] | --list"
+if [ $# -eq 1 ] && [ "$1" = --list ]; then
+    run_certbot certificates
+fi
+
+args=()
+for domain in "$@"; do
+    [ "${#domain}" -le 253 ] && [[ $domain =~ ^($LABEL\.)+$TLD$ ]] ||
+        die "invalid domain (use lowercase, no wildcard): $(printf %q "$domain")"
+    args+=(-d "$domain")
+done
+
+# จงใจไม่ใส่ --cert-name หรือ --expand: ถ้ารายชื่อใหม่ครอบ cert เดิม certbot จะหยุด
+# แทนที่จะเปลี่ยน cert ของคนอื่นเงียบ ๆ ให้ผู้ดูแลรันเองในกรณีนั้น
+run_certbot certonly --webroot -w "$WEBROOT" --non-interactive --keep-until-expiring \
+    --deploy-hook 'nginx -t && systemctl reload nginx' "${args[@]}"

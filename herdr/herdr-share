@@ -1,0 +1,12 @@
+#!/bin/sh
+# ติดตั้งที่ /usr/local/bin/herdr-share (root:root 0755)
+#   herdr-share               เข้า session กลาง
+#   herdr-share pane list     สั่ง CLI กับ session กลาง
+# เป็นแค่ทางลัด สิทธิ์จริงกำหนดใน /etc/sudoers.d/herdr-share
+if [ $# -eq 0 ]; then
+    set -- session attach share
+else
+    set -- --session share "$@"
+fi
+cd / || exit 1        # home ของผู้เรียกอาจเปิดไม่ได้จากบัญชีกลาง
+exec sudo -n -H -u herdrshare /home/herdrshare/.local/bin/herdr "$@"
