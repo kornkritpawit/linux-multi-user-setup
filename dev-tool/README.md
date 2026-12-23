@@ -20,12 +20,12 @@
 ```bash
 # Debian / Ubuntu
 sudo apt update
-sudo apt install -y git curl unzip tar xz-utils jq tmux build-essential pkg-config libssl-dev libicu-dev
+sudo apt install -y git curl unzip tar xz-utils jq build-essential pkg-config libssl-dev libicu-dev
 ```
 
 ```bash
 # RHEL / Rocky / Alma
-sudo dnf install -y git curl unzip tar xz jq tmux gcc gcc-c++ make pkgconf openssl-devel libicu libatomic
+sudo dnf install -y git curl unzip tar xz jq gcc gcc-c++ make pkgconf openssl-devel libicu libatomic
 ```
 
 Rust ต้องใช้ `gcc` ตอน link, .NET ต้องใช้ `libicu` และ Node.js บน RHEL ต้องใช้ `libatomic`
@@ -119,8 +119,12 @@ RC
 ## 6. Rust
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+~/.cargo/bin/rustup component add clippy rustfmt
 ```
+
+- ใช้ `--profile minimal` เพราะแบบปกติใช้ราว 1.3 GB ต่อคน และเกินครึ่งเป็นเอกสาร offline
+- ที่โตเร็วคือโฟลเดอร์ `target/` ของแต่ละโปรเจกต์ ล้างได้ด้วย `cargo clean`
 
 ## 7. GitHub CLI และ GitLab CLI
 
@@ -162,6 +166,27 @@ npm install -g pnpm fallow
   ```
 
   คำสั่งนี้แก้ config ของ AI CLI ใน home ของเรา ถอนได้ด้วย `npx ctx7@latest remove`
+
+### ปลั๊กอินของ Claude Code
+
+ชุด skill สำหรับงานพัฒนา เช่น TDD, code review และเขียน PR จาก [utarn/engineer-skills](https://github.com/utarn/engineer-skills)
+
+```bash
+claude plugin marketplace add utarn/engineer-skills
+claude plugin install utarn-skills@utarn
+```
+
+Bright Data สำหรับค้นและดึงข้อมูลจากเว็บ ต้องมีบัญชี Bright Data ของตัวเอง
+
+```bash
+npm install -g @brightdata/cli
+claude plugin marketplace add brightdata/skills
+claude plugin install brightdata-plugin@brightdata-plugins
+```
+
+login ผ่าน SSH ที่ไม่มีเบราว์เซอร์ด้วย `bdata login --device`
+
+ปลั๊กอินทำงานด้วยสิทธิ์ของบัญชีเรา ลงเฉพาะแหล่งที่เชื่อถือ และเฉพาะตัวที่ใช้
 
 ## 9. Android
 

@@ -19,6 +19,13 @@
 
 ก่อนให้สิทธิ์ใคร อ่าน [สิทธิ์ที่เท่ากับ root](share-non-root-user/README.md#สิทธิ์ที่เท่ากับ-root)
 
+## พื้นฐานที่ควรรู้ก่อน
+
+ถ้ายังไม่คุ้นกับ Linux, SSH key, Git หรือ Cloudflare Tunnel อ่าน [linux-tutorials](https://github.com/utarn/linux-tutorials/tree/main/manual) ก่อน คู่มือชุดนั้นเขียนสำหรับเครื่องที่ใช้คนเดียว บน server ที่ใช้ร่วมกันอย่าทำตามสองเรื่องนี้
+
+- เพิ่มผู้ใช้เข้ากลุ่ม `docker` ให้ใช้ [Docker ร่วมกันแบบ rootless](share-non-root-user/docker/docker-share-workspace.md) แทน
+- ตั้ง sudo แบบไม่ถามรหัสผ่าน หรือเปิด AI agent แบบข้ามการขออนุญาตในบัญชีที่มี sudo
+
 ## ค่าตัวอย่าง
 
 ต้องแทนค่าเหล่านี้ด้วยของเครื่องตัวเองก่อนรัน

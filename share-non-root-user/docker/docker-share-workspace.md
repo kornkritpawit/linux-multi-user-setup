@@ -21,9 +21,35 @@ daemon กลางรันเป็น `dockerdev` ซึ่งเป็นบ
 
 ## ติดตั้ง (ผู้ดูแล)
 
-ต้องมี Docker Engine จาก repo ของ Docker, systemd และ cgroup v2 และควรตั้ง `/workspace` ตาม [คู่มือเพิ่มผู้ใช้](../README.md#3-โฟลเดอร์ทำงานร่วม-workspace) ก่อน
+ต้องใช้ systemd และ cgroup v2 และควรตั้ง `/workspace` ตาม [คู่มือเพิ่มผู้ใช้](../README.md#3-โฟลเดอร์ทำงานร่วม-workspace) ก่อน
 
-### 1. แพ็กเกจ
+### 0. Docker Engine
+
+ข้ามได้ถ้ามี `docker-ce` อยู่แล้ว ต้องใช้แพ็กเกจจาก repo ของ Docker เพราะขั้นถัดไปต้องใช้ `docker-ce-rootless-extras`
+
+```bash
+# Debian / Ubuntu
+sudo apt update && sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+. /etc/os-release
+sudo curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" |
+  sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+```bash
+# RHEL / Rocky / Alma
+sudo dnf install -y dnf-plugins-core
+sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+ตัวติดตั้งจะสร้างกลุ่ม `docker` ให้ด้วย **อย่าเพิ่มผู้ใช้ทั่วไปเข้ากลุ่มนี้** ถ้าผู้ดูแลจะใช้ rootful daemon เอง ให้เปิดด้วย `sudo systemctl enable --now docker` ถ้าไม่ใช้ ปิดได้ด้วย `sudo systemctl disable --now docker.service docker.socket`
+
+### 1. แพ็กเกจสำหรับ rootless
 
 ```bash
 # Debian / Ubuntu
@@ -81,7 +107,7 @@ sudo usermod -aG dockershare alice
 sudo gpasswd -d alice docker                # ถ้าเคยอยู่ในกลุ่ม docker
 ```
 
-การถอดออกจากกลุ่ม `docker` ยังไม่มีผลกับ session ที่เปิดอยู่ รวมถึง tmux และ service ของผู้ใช้ ให้แจ้งเจ้าตัวเซฟงานก่อน แล้วปิดทุก session ด้วย `sudo loginctl terminate-user alice`
+การถอดออกจากกลุ่ม `docker` ยังไม่มีผลกับ session ที่เปิดอยู่ รวมถึงงานที่รันค้างและ service ของผู้ใช้ ให้แจ้งเจ้าตัวเซฟงานก่อน แล้วปิดทุก session ด้วย `sudo loginctl terminate-user alice`
 
 จากนั้นผู้ใช้ login ใหม่และตั้ง context ของตัวเองครั้งเดียว
 
