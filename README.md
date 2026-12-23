@@ -12,6 +12,7 @@
 | 2 | [nginx และ cert](share-non-root-user/nginx/README.md) | เปิดเว็บของผู้ใช้ผ่าน nginx กลาง |
 | 3 | [Docker ร่วมกัน](share-non-root-user/docker/docker-share-workspace.md) | rootless daemon กลางแทนกลุ่ม `docker` |
 | 4 | [เครื่องมือนักพัฒนา](dev-tool/README.md) | AI CLI, Node.js, Python, .NET, Rust, Android, gh และ glab ใน home ของแต่ละคน |
+| เลือกใช้ | [ตั้งบัญชีผู้ดูแล](root-setup/README.md) | sudo ไม่ถามรหัส และใช้ Docker โดยไม่ต้องพิมพ์ sudo (เฉพาะผู้ดูแล) |
 | เลือกใช้ | [หน้าตา terminal](terminal-setup/README.md) | prompt แบบ Oh My Posh และเดาคำสั่งจาก history |
 | เลือกใช้ | [Herdr session กลาง](herdr/herdr-share-session.md) | หลายคนใช้ terminal session เดียวกัน |
 | เลือกใช้ | [Orca Server](orca/README.md) | Orca แยกรายคน และใช้ต่อบนมือถือ |
@@ -21,10 +22,12 @@
 
 ## พื้นฐานที่ควรรู้ก่อน
 
-ถ้ายังไม่คุ้นกับ Linux, SSH key, Git หรือ Cloudflare Tunnel อ่าน [linux-tutorials](https://github.com/utarn/linux-tutorials/tree/main/manual) ก่อน คู่มือชุดนั้นเขียนสำหรับเครื่องที่ใช้คนเดียว บน server ที่ใช้ร่วมกันอย่าทำตามสองเรื่องนี้
+ถ้ายังไม่คุ้นกับ Linux, SSH key, Git หรือ Cloudflare Tunnel อ่าน [linux-tutorials](https://github.com/utarn/linux-tutorials/tree/main/manual) ก่อน คู่มือชุดนั้นเขียนสำหรับเครื่องที่ใช้คนเดียว บน server ที่ใช้ร่วมกันอย่าทำสองเรื่องนี้กับบัญชีผู้ใช้ทั่วไป
 
 - เพิ่มผู้ใช้เข้ากลุ่ม `docker` ให้ใช้ [Docker ร่วมกันแบบ rootless](share-non-root-user/docker/docker-share-workspace.md) แทน
-- ตั้ง sudo แบบไม่ถามรหัสผ่าน หรือเปิด AI agent แบบข้ามการขออนุญาตในบัญชีที่มี sudo
+- ตั้ง sudo แบบไม่ถามรหัสผ่าน
+
+ถ้าผู้ดูแลจะใช้สองอย่างนี้ในบัญชีของตัวเอง ให้ทำตาม [ตั้งบัญชีผู้ดูแล](root-setup/README.md) และอย่าเปิด AI agent แบบข้ามการขออนุญาตในบัญชีที่มี sudo
 
 ## ค่าตัวอย่าง
 
