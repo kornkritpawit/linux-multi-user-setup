@@ -6,7 +6,7 @@
 |---|---|
 | หน้านี้ | ติดตั้ง server ให้ผู้ใช้หลายคน |
 | [ใช้งานชุดเดียวกันบนคอมพิวเตอร์และมือถือ](docs/README.md) | เปิดงานผ่าน SSH แล้วต้องการทำต่อบนมือถือ |
-| [ติดตั้งด้วย RPM](docs/rpm-install.md) | ต้องใช้แพ็กเกจเต็มบน RHEL / Rocky / Alma |
+| [ติดตั้งด้วย RPM](docs/rpm-install.md) | `orca-server.sh` ใช้บน RHEL / Rocky / Alma ไม่ได้ |
 | [Android emulator และมือถือจริง](docs/android-devices.md) | ทดสอบแอปมือถือจาก server |
 
 ทดสอบบน Ubuntu 24.04 x86_64 เท่านั้น บน RHEL / Rocky / Alma ให้ลองกับบัญชีทดสอบก่อน โดยเฉพาะ SELinux กับ binary ใน `/opt`

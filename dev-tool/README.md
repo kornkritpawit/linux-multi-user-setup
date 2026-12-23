@@ -165,14 +165,7 @@ npm install -g pnpm fallow
 
 ## 9. Android
 
-| ใช้ที่ไหน | ลงอะไร |
-|---|---|
-| server ที่เข้าผ่าน SSH | Android CLI และ SDK |
-| เครื่องที่มีจอ | Android Studio ซึ่งลง SDK ให้ตอนเปิดครั้งแรก |
-
-ทั้งคู่ใช้ SDK ที่ `~/Android/Sdk` และรองรับเฉพาะ Linux x86_64
-
-### Android CLI และ SDK
+ใช้ Android CLI กับ SDK ที่ `~/Android/Sdk` สร้างและ build แอปจาก terminal ได้ครบ รองรับเฉพาะ Linux x86_64
 
 ผู้ดูแลลง JDK สำหรับ build ด้วย Gradle
 
@@ -214,20 +207,6 @@ cd demo && ./gradlew assembleDebug
 ถ้าขึ้น `Failed to find target with hash string` แปลว่ายังไม่ได้ลง platform ที่โปรเจกต์ใช้ ให้ลงด้วย `android sdk install` ก่อน build
 
 ต่อมือถือจริงหรือ emulator ดูที่ [คู่มือ Android ของ Orca](../orca/docs/android-devices.md)
-
-### Android Studio
-
-ต้องมี desktop (GNOME, KDE หรือ Unity), glibc 2.31 ขึ้นไป, RAM 8 GB และที่ว่าง 8 GB ถ้าใช้ emulator ด้วยให้เผื่ออย่างละ 16 GB
-
-ดาวน์โหลดไฟล์ `.tar.gz` จาก [หน้าทางการ](https://developer.android.com/studio) แล้วแตกลงใน home ไม่ต้องลง JDK แยกเพราะมีมาให้แล้ว
-
-```text
-mkdir -p ~/.local
-tar -xzf ~/Downloads/android-studio-*-linux.tar.gz -C ~/.local
-~/.local/android-studio/bin/studio
-```
-
-เพิ่มเข้าเมนูของ desktop ได้จาก Tools → Create Desktop Entry
 
 ## 10. ตัวเลือกเพิ่มเติม
 
