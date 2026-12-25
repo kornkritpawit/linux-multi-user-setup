@@ -251,16 +251,20 @@ cmd_pair() {
         as_user "$user" "$BIN" pair "$@" --address "$addr" --environment local
         return
     fi
-    local addr; addr=$(unit_address "$HOME")
-    [ -n "$addr" ] || die "you have no Orca server; ask an admin: sudo orca-server setup $(id -un)"
+    local addr
     # Only accounts with the SSH mobile proxy enabled opt into this route.
     if [[ " $* " == *" --mobile "* ]] && [ -L "$HOME/.config/systemd/user/default.target.wants/orca-mobile-ssh.service" ]; then
         XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user is-active --quiet orca-mobile-ssh.service || die "SSH mobile proxy is down"
+        # The proxy's fixed port, not the runtime's: that one can change on restart.
+        addr=$(sed -n 's/^ExecStart=.*orca-mobile-proxy\.py \([0-9.]*\) \([0-9]*\)$/\1:\2/p' "$HOME/.config/systemd/user/orca-mobile-ssh.service")
+        [ -n "$addr" ] || die "orca-mobile-ssh.service has no fixed port; reinstall it (see orca/docs/README.md)"
         env -u ORCA_RUNTIME_SOURCE_ID -u ORCA_RUNTIME_SOURCE_INCARNATION -u ORCA_RUNTIME_SOURCE_PROFILE_PATH \
             -u ORCA_PAIRING_CODE -u ORCA_ENVIRONMENT ORCA_USER_DATA_PATH="$HOME/.orca" \
             "$BIN" pair "$@" --address "$addr" --environment local
         return
     fi
+    addr=$(unit_address "$HOME" || true)
+    [ -n "$addr" ] || die "you have no Orca server; ask an admin: sudo orca-server setup $(id -un)"
     self_cli pair "$@" --address "$addr" --environment local
 }
 

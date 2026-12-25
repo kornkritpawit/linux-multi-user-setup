@@ -38,7 +38,7 @@ sudo orca-server list
 
 - **ถ้าขึ้น `command not found`** `secure_path` ของ sudo บางเครื่องไม่มี `/usr/local/bin` ให้ใช้ `sudo /usr/local/bin/orca-server`
 - **ที่อยู่** ถ้าเครื่องมี WireGuard interface เดียว จะใช้ IP ของ interface นั้น ถ้ามีหลายตัวต้องระบุ `--interface` ถ้าไม่มีเลยจะใช้ IP ของ default route ซึ่งอาจเป็นวง LAN ให้ดูบรรทัด `bind` ที่สคริปต์พิมพ์ออกมาทุกครั้ง
-- **พอร์ต** ค่าเริ่มต้นคือ `6800 + UID − 999` เช่น UID 1000 ได้ 6801 พอร์ตใช้ร่วมกันทั้งเครื่อง จึงห้ามซ้ำ
+- **พอร์ต** ค่าเริ่มต้นคือ `6800 + UID − 999` เช่น UID 1000 ได้ 6801 พอร์ตใช้ร่วมกันทั้งเครื่อง จึงห้ามซ้ำ รวมถึงพอร์ตของ [proxy มือถือ](docs/README.md) ถ้าค่าเริ่มต้นชนกันให้ใช้ `--port`
 - **binary** อยู่ที่ `/opt/orca-server/<version>` เป็นของ root และตรวจ sha256 ก่อนติดตั้ง
 - **linger** สคริปต์เปิดให้ เพื่อให้ service ทำงานโดยไม่ต้อง login
 
@@ -97,6 +97,7 @@ orca-server logs
 | `port ... is used by` | เลือกพอร์ตอื่นด้วย `--port` |
 | service active แต่ต่อไม่ได้ | `ss -ltn`, firewall และ VPN ลองเปิด `http://IP:PORT/` จากอุปกรณ์นั้น การ ping จาก server ไปหาอุปกรณ์ไม่ได้พิสูจน์ทิศทางนี้ |
 | จับคู่แล้วไม่เห็นงานที่เปิดผ่าน SSH | เป็นคนละ runtime ดู [คู่มือใช้งานร่วมกับมือถือ](docs/README.md) |
+| มือถือที่ใช้งานผ่าน SSH runtime เข้าไม่ได้หลัง Orca อัปเดต | พอร์ต loopback ของแต่ละบัญชีอาจสลับกัน ดู [ทำไมต้องแยก M กับ P](docs/README.md#ทำไมต้องแยก-m-กับ-p) |
 | `runtime_unavailable` | CLI ใช้ `ORCA_USER_DATA_PATH` คนละที่กับ server ให้เรียกผ่าน `orca-server` |
 | exit code 3 | มี Orca อีกตัวถือ lock ของ data root เดียวกัน |
 

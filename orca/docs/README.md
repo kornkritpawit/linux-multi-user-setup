@@ -5,16 +5,46 @@
 ```text
 Desktop Orca → SSH target ────────────────────┐
                                              ↓
-Orca Mobile → WireGuard → VPN_IP:P → 127.0.0.1:P → ~/.orca
+Orca Mobile → WireGuard → VPN_IP:M → proxy → 127.0.0.1:P → ~/.orca
 ```
+
+- **M** คือพอร์ตฝั่ง VPN ที่กำหนดเองและคงที่ มือถือจำเลขนี้
+- **P** คือพอร์ตที่ Orca เลือกเองทุกครั้งที่ runtime เริ่ม เปลี่ยนได้ proxy อ่านค่าล่าสุดจาก `~/.orca/orca-runtime.json` ทุกครั้งที่มีการเชื่อมต่อ
+
+## ทำไมต้องแยก M กับ P
+
+P แจกตามลำดับที่ runtime ขึ้น ใครขึ้นก่อนได้เลขแรกที่ว่าง ถ้า runtime ของหลายบัญชีรีสตาร์ทพร้อมกัน เช่นตอน Orca อัปเดต เลขอาจสลับกันได้
+
+| | ก่อนอัปเดต | หลังอัปเดต |
+|---|---|---|
+| alice | 6800 | 6801 |
+| bob | 6801 | 6800 |
+
+ถ้ามือถือหรือ proxy ผูกกับ P โดยตรง มือถือของ bob จะไปถึง Orca ของ alice และเข้าไม่ได้ ส่วน M ที่คงที่ไม่ได้รับผลจากการสลับนี้
 
 ## กติกา
 
 - เปิด proxy แยกตามบัญชีด้วย systemd user service และ bind เฉพาะ IPv4 ของ VPN จำกัด firewall ให้เฉพาะอุปกรณ์ VPN ที่ได้รับอนุญาต
-- ใช้พอร์ต P จาก WebSocket ของ SSH runtime ปัจจุบันทั้งฝั่ง VPN และ loopback ตัว proxy อ่านค่าใหม่เองเมื่อ runtime เปลี่ยน เลขพอร์ตตาม UID ในสคริปต์ใช้สำหรับ standalone เท่านั้น
-- ตรวจทุกบัญชีที่ใช้ VPN IP เดียวกันก่อนจองพอร์ต หาก standalone หรือ proxy อื่นใช้ VPN_IP:P อยู่ ให้จัดสรรพอร์ตที่ว่างให้บริการที่ย้ายได้ก่อน ห้ามหยุดบริการของบัญชีอื่นเอง
+- กำหนด M ให้แต่ละบัญชีหนึ่งเลขแล้วไม่เปลี่ยน ห้ามเขียนสคริปต์ที่ระบุ P ตายตัว และห้ามรัน proxy ด้วยมือแทน service
+- ตรวจทุกบัญชีที่ใช้ VPN IP เดียวกันก่อนจองพอร์ต M ต้องไม่ซ้ำกับ proxy ของบัญชีอื่น และไม่ซ้ำกับพอร์ต standalone ซึ่งมีค่าเริ่มต้นเป็น `6800 + UID − 999` ห้ามหยุดบริการของบัญชีอื่นเอง
 - ออก QR จากบัญชีเจ้าของ SSH โดยตรง เก็บ QR, pairing link และไฟล์ `orca-runtime.json` เป็นความลับ ห้ามใส่ในคู่มือหรือ log
 - หลัง reboot ให้เปิด SSH target จากคอมพิวเตอร์อีกครั้งเพื่อเริ่ม runtime แม้ proxy จะเริ่มอัตโนมัติแล้วก็ตาม
+
+## เมื่อ Orca อัปเดต
+
+SSH runtime รีสตาร์ทเมื่อเปลี่ยนเวอร์ชัน ซึ่งน่าจะเริ่มจาก Orca บนคอมพิวเตอร์ที่ต่อ SSH เข้ามาด้วยแอปรุ่นใหม่กว่า ทุกเครื่องที่ใช้บัญชี Linux เดียวกันใช้ runtime ตัวเดียวกัน จึงหลุดชั่วคราวพร้อมกัน
+
+- ให้แต่ละคนต่อเฉพาะบัญชี Linux ของตัวเอง ไม่ตั้ง SSH target ของบัญชีคนอื่นไว้ เพราะเครื่องเดียวอาจทำให้ runtime ของหลายบัญชีรีสตาร์ทพร้อมกัน
+- ถ้าต้องใช้บัญชีร่วมกัน ให้นัดกันก่อนอัปเดตแอป
+- หลังอัปเดต M ต้องเท่าเดิม ถ้ามือถือไม่กลับมาเอง ให้ปิดแล้วเปิดแอป ก่อนจะแก้พอร์ตหรือจับคู่ใหม่
+
+ตรวจว่ารีสตาร์ทเพราะอัปเดตหรือไม่ จากบัญชีเจ้าของ runtime
+
+```bash
+cat ~/.orca-remote/orcad-active.json      # activatedAt, previousAppVersion → activeAppVersion
+sudo journalctl -u ssh --since today | grep Accepted      # เครื่องที่ต่อเข้ามาก่อนเวลานั้น
+journalctl --user -u orca-mobile-ssh.service -n 20 --no-pager
+```
 
 ## ติดตั้ง
 
@@ -36,47 +66,46 @@ print(next(t["endpoint"] for t in record["transports"] if t["kind"] == "websocke
 PY
 ```
 
-ต้องเห็น `ws://127.0.0.1:P` และ listener ตรงกัน จด P ไว้ หากไม่มีไฟล์ให้ตรวจ SSH target และชื่อบัญชีก่อน
+ต้องเห็น `ws://127.0.0.1:P` และ listener ตรงกัน หากไม่มีไฟล์ให้ตรวจ SSH target และชื่อบัญชีก่อน จากนั้นเลือก M ที่ยังไม่มีใครใช้บน VPN IP แล้วจดไว้ในทะเบียนพอร์ตของเครื่อง
 
 ### 2. เตรียมคำสั่ง orca-server
 
-[สคริปต์](../orca-server.sh) รุ่นนี้อ่าน `--pairing-address` จาก `~/.config/systemd/user/orca-serve.service` แม้เลือกใช้ SSH จึงต้องมีไฟล์ unit นี้และ binary ที่ `/opt/orca-server/current/bin/orca-ide` ถ้ามีอยู่แล้ว ให้ตรวจว่า IP ตรงและคำสั่งที่ติดตั้งรองรับ `orca-mobile-ssh.service` แล้วข้ามการ setup
+ต้องมี binary ที่ `/opt/orca-server/current/bin/orca-ide` และ [สคริปต์](../orca-server.sh) รุ่นที่อ่าน IP กับ M จาก `orca-mobile-ssh.service` บัญชีที่ใช้แค่ SSH กับมือถือไม่ต้องมี standalone
 
 ```bash
-grep -o -- '--pairing-address [^ ]*' ~/.config/systemd/user/orca-serve.service
-grep -F orca-mobile-ssh.service /usr/local/bin/orca-server
+grep -F 'has no fixed port' /usr/local/bin/orca-server
 ```
 
-สำหรับเครื่องใหม่ ให้ผู้ดูแลแก้สามค่าตัวอย่างก่อนรัน เลือกพอร์ต standalone ที่ว่างและแยกจาก P คำสั่งนี้เปิด linger และเริ่ม standalone ด้วย หากมี wrapper เดิมให้ตรวจความต่างก่อนแทนที่เพราะใช้ร่วมกันทุกบัญชี
+ถ้าไม่พบ ให้ผู้ดูแลติดตั้ง หากมี wrapper เดิมให้ตรวจความต่างก่อนแทนที่เพราะใช้ร่วมกันทุกบัญชี ต้องเปิด linger ด้วย ไม่เช่นนั้น proxy จะหยุดเมื่อบัญชีนั้น logout และไม่ขึ้นเองหลัง reboot
 
 ```bash
 ACCOUNT=alice
-VPN_IP=10.0.0.10
-STANDALONE_PORT=7801
+sudo ./orca-server.sh install-binary
 sudo install -m 755 orca-server.sh /usr/local/bin/orca-server
-sudo orca-server setup "$ACCOUNT" --port "$STANDALONE_PORT" \
-  --bind "$VPN_IP" --pairing-address "$VPN_IP"
+sudo loginctl enable-linger "$ACCOUNT"
 ```
 
 ### 3. เปิด proxy ในบัญชีเจ้าของ Workspace
 
-รันโดยไม่ใช้ sudo เปลี่ยนชื่อ interface ให้ตรงกับเครื่อง และตรวจว่า IP ที่ได้ตรงกับ pairing address ในขั้นก่อน หากมีหลาย IPv4 ให้กำหนด `VPN_IP` เอง เลือก IP ที่มือถือเข้าถึงได้
+รันโดยไม่ใช้ sudo เปลี่ยนชื่อ interface ให้ตรงกับเครื่อง และใส่ M ที่เลือกไว้ใน `LISTEN_PORT` หากมีหลาย IPv4 ให้กำหนด `VPN_IP` เอง เลือก IP ที่มือถือเข้าถึงได้
 
 ```bash
 VPN_IF=wg0
 VPN_IP=$(ip -4 -o addr show dev "$VPN_IF" | awk '{split($4,a,"/"); print a[1]; exit}')
-printf 'VPN IP = %s\n' "$VPN_IP"
+LISTEN_PORT=6810
+printf 'Mobile endpoint = %s:%s\n' "$VPN_IP" "$LISTEN_PORT"
+ss -ltn "sport = :$LISTEN_PORT"      # ต้องไม่มีใครใช้บน VPN IP
 ```
 
-ติดตั้ง [proxy](../orca-mobile-proxy.py) และสร้าง unit จาก [ต้นแบบ](../orca-mobile-ssh.service) โดยแทน `@VPN_IP@` ในสำเนาของบัญชีนี้
+ติดตั้ง [proxy](../orca-mobile-proxy.py) และสร้าง unit จาก [ต้นแบบ](../orca-mobile-ssh.service) โดยแทน `@VPN_IP@` และ `@LISTEN_PORT@` ในสำเนาของบัญชีนี้
 
 ```bash
 (
   set -eu
-  : "${VPN_IP:?Set VPN_IP first}"
+  : "${VPN_IP:?Set VPN_IP first}" "${LISTEN_PORT:?Set LISTEN_PORT first}"
   install -d "$HOME/.local/bin" "$HOME/.config/systemd/user"
   install -m 600 orca-mobile-proxy.py "$HOME/.local/bin/"
-  sed "s/@VPN_IP@/$VPN_IP/" orca-mobile-ssh.service \
+  sed "s/@VPN_IP@/$VPN_IP/; s/@LISTEN_PORT@/$LISTEN_PORT/" orca-mobile-ssh.service \
     > "$HOME/.config/systemd/user/orca-mobile-ssh.service"
   systemctl --user daemon-reload
   systemctl --user enable orca-mobile-ssh.service
@@ -96,8 +125,8 @@ ORCA_USER_DATA_PATH="$HOME/.orca" /opt/orca-server/current/bin/orca-ide repo lis
 orca-server pair --mobile
 ```
 
-1. ตรวจ log ว่าขึ้น `Listening on VPN_IP:P` และมี listener ทั้ง `127.0.0.1:P` กับ `VPN_IP:P` สถานะ active อย่างเดียวอาจเป็นช่วงรอ VPN หรือ runtime
-2. ตรวจว่า QR ระบุ `ws://VPN_IP:P` ต่อ WireGuard บนมือถือ เปิด Orca Mobile → Pair แล้วสแกน QR ใหม่ เลือกโฮสต์ที่เพิ่งจับคู่
+1. ตรวจ log ว่าขึ้น `Listening on VPN_IP:M` และมี listener ทั้ง `127.0.0.1:P` กับ `VPN_IP:M` สถานะ active อย่างเดียวอาจเป็นช่วงรอ VPN
+2. ตรวจว่า QR ระบุ `ws://VPN_IP:M` ต่อ WireGuard บนมือถือ เปิด Orca Mobile → Pair แล้วสแกน QR ใหม่ เลือกโฮสต์ที่เพิ่งจับคู่
 3. เปิดโปรเจกต์เดียวกับบนคอมพิวเตอร์ เทียบ path และ worktree กับรายการจาก CLI ตรวจจากมือถือจริงก่อนบันทึกว่าผ่าน
 
 ## เมื่อมีปัญหา
@@ -105,9 +134,11 @@ orca-server pair --mobile
 | อาการ | วิธีตรวจและแก้ |
 |---|---|
 | มือถือว่างหรือเห็นงานคนละชุด | ตรวจบัญชีและโฮสต์ที่เลือก ออก QR ใหม่ด้วย `orca-server pair --mobile` โดยไม่ใช้ sudo ทั้ง `sudo orca-server pair USER --mobile` และ `orca-server pair` ยังชี้ไป standalone |
-| เชื่อมไม่ได้หลัง reboot | ต่อ SSH จากคอมพิวเตอร์ ตรวจ P ใหม่ ถ้าพอร์ตเปลี่ยนให้ตรวจ firewall และจับคู่ใหม่ |
-| log ขึ้น Address already in use | ตรวจเจ้าของพอร์ตด้วย `sudo ss -ltnp` และตรวจว่าไม่มี proxy เก่ารันซ้ำ |
-| เปลี่ยน VPN IP | ปรับทั้ง pairing address ใน standalone unit และ IP ใน proxy unit ให้ตรงกัน โหลด unit ใหม่ รีสตาร์ท proxy แล้วออก QR ใหม่ |
+| มือถือเข้าไม่ได้หลัง Orca อัปเดตหรือรีสตาร์ท | ตรวจว่า `ExecStart` ใน `orca-mobile-ssh.service` มีทั้ง IP และ M ถ้ามีแค่ IP แปลว่าเป็นรุ่นเก่าที่ย้ายพอร์ตตาม P ให้ทำขั้นที่ 3 ใหม่ ใช้ M เท่ากับพอร์ตที่มือถือจับคู่ไว้จะได้ไม่ต้องจับคู่ใหม่ |
+| log ขึ้น No SSH runtime for this connection | proxy ปกติ แต่ runtime ของบัญชีนี้ไม่ได้รัน ให้ต่อ SSH จากคอมพิวเตอร์ |
+| เชื่อมไม่ได้หลัง reboot | ต่อ SSH จากคอมพิวเตอร์เพื่อเริ่ม runtime และตรวจ linger ด้วย `loginctl show-user USER -p Linger` M ไม่เปลี่ยน จึงไม่ต้องแก้ firewall หรือจับคู่ใหม่ |
+| log ขึ้น Waiting for ... address already in use | มีบริการอื่นใช้ VPN_IP:M อยู่ ตรวจเจ้าของพอร์ตด้วย `sudo ss -ltnp` และตรวจว่าไม่มี proxy เก่ารันซ้ำ |
+| เปลี่ยน VPN IP | ปรับ IP ใน proxy unit และ pairing address ใน standalone unit ถ้ามี โหลด unit ใหม่ รีสตาร์ท proxy แล้วออก QR ใหม่ |
 
 ### จัดการสิทธิ์และย้อนกลับ
 
