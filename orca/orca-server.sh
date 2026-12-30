@@ -10,7 +10,9 @@
 # is left alone, so SSH targets keep working next to the server.
 #
 # Admin (sudo):
-#   orca-server.sh install-binary [--version V] [--sha256 HEX]
+#   orca-server.sh onboard USER [--vm [ADMIN@]HOST[:PORT]]... [--client-ip IP]... [--expires 30m]
+#                    [--push redacted|disabled] [setup options]   # everything for one person
+#   orca-server.sh install-binary [--version V] [--sha256 HEX] [--file TARBALL]
 #   orca-server.sh setup  USER [--port P] [--interface IF] [--bind IP] [--pairing-address A]
 #   orca-server.sh remove USER [--purge]
 #   orca-server.sh update [--version V] [--sha256 HEX]   # switch version, restart all
@@ -29,9 +31,11 @@ BIN="$PREFIX/current/bin/orca-ide"
 UNIT="orca-serve.service"
 PORT_BASE=6800            # port = PORT_BASE + uid - 999  (uid 1000 -> 6801)
 LINK="/usr/local/bin/orca-server"
+DROPIN="orca-serve.service.d/10-orca-server.conf"
 
 die()  { echo "error: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
+warn() { echo "warning: $*" >&2; }
 
 need_root() { [ "$(id -u)" -eq 0 ] || die "'$1' must run as root (sudo)"; }
 
@@ -97,16 +101,23 @@ github_sha256() {
 
 cmd_install_binary() {
     need_root install-binary
-    local version=$DEFAULT_VERSION sha=""
+    local version=$DEFAULT_VERSION sha="" file=""
     while [ $# -gt 0 ]; do
         case $1 in
             --version) version=${2#v}; shift 2 ;;
             --sha256)  sha=$2; shift 2 ;;
+            --file)    file=$(readlink -f "$2" || true); [ -f "$file" ] || die "no such file: $2"; shift 2 ;;
             *) die "unknown option: $1" ;;
         esac
     done
     local asset; asset=$(asset_name)
-    if [ -z "$sha" ]; then
+    if [ -n "$file" ]; then
+        # Your own build: the top folder names its version, and its hash keeps two builds of one version apart.
+        [ -n "$sha" ] || sha=$(sha256sum "$file" | cut -d' ' -f1)
+        version=$(tar -tzf "$file" 2>/dev/null | sed -n '1s#^orca-server-\(.*\)-linux-[a-z0-9]*/.*#\1#p' || true)
+        [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || die "$file is not an orca-server tarball"
+        version="$version-${sha:0:8}"
+    elif [ -z "$sha" ]; then
         if [ "$version" = "$DEFAULT_VERSION" ] && [ "$asset" = "orca-server-linux-x64.tar.gz" ]; then
             sha=$DEFAULT_SHA256_X64
         else
@@ -122,8 +133,12 @@ cmd_install_binary() {
     else
         install -d -m 0755 "$PREFIX"
         local stage; stage=$(mktemp -d "$PREFIX/.stage.XXXXXX")
-        info "downloading $asset v$version"
-        curl -fsSL --retry 2 "https://github.com/stablyai/orca/releases/download/v$version/$asset" -o "$stage/$asset"
+        if [ -n "$file" ]; then
+            cp -- "$file" "$stage/$asset"
+        else
+            info "downloading $asset v$version"
+            curl -fsSL --retry 2 "https://github.com/stablyai/orca/releases/download/v$version/$asset" -o "$stage/$asset"
+        fi
         echo "$sha  $stage/$asset" | sha256sum -c - >/dev/null || die "sha256 mismatch"
         mkdir "$stage/server"
         tar -xzf "$stage/$asset" -C "$stage/server" --strip-components=1 --no-same-owner
@@ -185,6 +200,186 @@ cmd_setup() {
     done
     ss -H -ltn "sport = :$port" | grep -q . || die "server for $user is not listening on $port; see: orca-server logs (as $user)"
     info "ready. Pair a phone:  sudo orca-server pair $user --mobile   (or as $user: orca-server pair --mobile)"
+}
+
+# ---------------------------------------------------------------- onboard
+
+# One request to USER's running server over its private socket. Prints the result as JSON.
+orca_rpc() {
+    local user=$1 method=$2 params=$3 timeout=${4:-30}
+    as_user "$user" python3 -I -c '
+import json, os, socket, sys
+method, params, timeout = sys.argv[1], json.loads(sys.argv[2]), float(sys.argv[3])
+record = json.load(open(os.path.join(os.environ["ORCA_USER_DATA_PATH"], "orca-runtime.json")))
+path = next(t["endpoint"] for t in record["transports"] if t["kind"] == "unix")
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(timeout)
+s.connect(path)
+request = {"id": "1", "authToken": record["authToken"], "method": method, "params": params}
+s.sendall((json.dumps(request) + "\n").encode())
+for line in s.makefile(encoding="utf-8"):
+    reply = json.loads(line)
+    if "_keepalive" in reply:
+        continue
+    if not reply.get("ok"):
+        sys.exit(reply.get("error", {}).get("message", "request failed"))
+    print(json.dumps(reply.get("result")))
+    break
+else:
+    sys.exit("the server closed the connection")
+' "$method" "$params" "$timeout"
+}
+
+# As the admin who ran sudo, with their own keys and known_hosts: root has neither.
+admin_ssh() {
+    local admin=${SUDO_USER:-root}
+    runuser -u "$admin" -- env -i HOME="$(user_home "$admin")" USER="$admin" LOGNAME="$admin" \
+        PATH=/usr/local/bin:/usr/bin:/bin ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} \
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$@"
+}
+
+has_sudo() { id -nG "$1" | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin'; }
+
+# Splits [ADMIN@]HOST[:PORT] into vm_admin, vm_host and vm_port.
+parse_vm() {
+    [[ "$1" =~ ^(([a-z_][a-z0-9_.-]*)@)?([A-Za-z0-9][A-Za-z0-9.-]*)(:([0-9]{1,5}))?$ ]] || die "bad --vm: $1 (use [ADMIN@]HOST[:PORT])"
+    vm_admin=${BASH_REMATCH[2]:-${SUDO_USER:-root}}; vm_host=${BASH_REMATCH[3]}; vm_port=${BASH_REMATCH[5]:-22}
+}
+
+# Runs on the VM as root. Creates the account without sudo, lets KEY in, prints the host keys.
+VM_SCRIPT='set -eu
+if ! id "$NAME" >/dev/null 2>&1; then useradd -m -s /bin/bash "$NAME"; echo "CREATED"; fi
+if id -nG "$NAME" | tr " " "\n" | grep -qxE "sudo|wheel|admin"; then echo "SUDO"; fi
+# As the account, so a symlink in its home cannot redirect a root write.
+home=$(getent passwd "$NAME" | cut -d: -f6)
+runuser -u "$NAME" -- env HOME="$home" KEY="$KEY" sh -c '\''
+    set -eu; cd; umask 077; mkdir -p .ssh; touch .ssh/authorized_keys
+    grep -qxF "$KEY" .ssh/authorized_keys || printf "%s\n" "$KEY" >> .ssh/authorized_keys
+    chmod 700 .ssh; chmod 600 .ssh/authorized_keys'\''
+if command -v restorecon >/dev/null 2>&1; then restorecon -R "$home/.ssh" || true; fi
+for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && echo "HOSTKEY $(cut -d" " -f1,2 "$f")"; done'
+
+prepare_vm() {
+    local user=$1 key=$2 out known
+    info "$vm_host: account $user"
+    out=$({ printf 'NAME=%q\nKEY=%q\n' "$user" "$key"; printf '%s\n' "$VM_SCRIPT"; } |
+        admin_ssh -p "$vm_port" "$vm_admin@$vm_host" 'if [ "$(id -u)" = 0 ]; then exec bash -s; else exec sudo -n bash -s; fi') ||
+        die "cannot prepare $vm_host as $vm_admin; it needs your SSH key and sudo without a password (or root)"
+    if grep -qx SUDO <<<"$out"; then warn "$user has sudo on $vm_host, so every device they pair has it too"; fi
+
+    # The admin's own login just vouched for this host, so $user need not trust it on first use.
+    known="$vm_host"; [ "$vm_port" = 22 ] || known="[$vm_host]:$vm_port"
+    sed -n "s/^HOSTKEY /$known /p" <<<"$out" | as_user "$user" bash -c '
+        set -eu; umask 077; touch ~/.ssh/known_hosts
+        while read -r line; do grep -qxF "$line" ~/.ssh/known_hosts || printf "%s\n" "$line" >> ~/.ssh/known_hosts; done'
+    as_user "$user" ssh -o BatchMode=yes -o ConnectTimeout=10 -p "$vm_port" "$user@$vm_host" true </dev/null ||
+        die "$user cannot SSH from here to $vm_host"
+}
+
+# Saves the VM as an SSH host the user's devices may open, and installs Orca's server on it.
+add_vm_to_orca() {
+    local user=$1 targets target id label state
+    targets=$(orca_rpc "$user" ssh.listEditableTargets null) || die "this Orca version cannot manage SSH hosts from a server"
+    id=$(python3 -I -c '
+import json, sys
+host, port, user = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+for t in json.load(sys.stdin)["targets"]:
+    if (t["host"], t["port"], t["username"]) == (host, port, user):
+        print(t["id"]); break' "$vm_host" "$vm_port" "$user" <<<"$targets")
+    if [ -z "$id" ]; then
+        label=$vm_host; [[ "$vm_host" =~ ^[0-9.]+$ ]] || label=${vm_host%%.*}
+        target=$(python3 -I -c '
+import json, sys
+label, host, port, user = sys.argv[1:]
+print(json.dumps({"target": {"label": label, "host": host, "port": int(port), "username": user, "relayToPairedClients": True}}))' \
+            "$label" "$vm_host" "$vm_port" "$user")
+        target=$(orca_rpc "$user" ssh.addTarget "$target") ||
+            die "Orca $(readlink "$PREFIX/current") did not accept $vm_host; this needs a build whose server can use SSH hosts (see README)"
+        id=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target"]["id"])' <<<"$target")
+    else
+        orca_rpc "$user" ssh.setTargetSharing "{\"targetId\":\"$id\",\"shared\":true}" >/dev/null || die "could not share $vm_host"
+    fi
+    info "$vm_host: installing Orca's server in $user's home there (first time: about a minute)"
+    state=$(orca_rpc "$user" ssh.connect "{\"targetId\":\"$id\"}" 300 |
+        python3 -I -c 'import json,sys; print((json.load(sys.stdin).get("state") or {}).get("status",""))') || true
+    [ "$state" = connected ] || warn "$vm_host is saved but did not connect; open it from Orca to see why"
+}
+
+# Lets only the person's own VPN addresses reach their port.
+open_firewall() {
+    local user=$1 address=$2 port=$3 ip; shift 3
+    if [ $# -eq 0 ]; then
+        warn "no --client-ip, so the firewall was not changed; port $port must accept only $user's VPN address"
+        return
+    fi
+    for ip in "$@"; do
+        if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+            ufw allow proto tcp from "$ip" to "$address" port "$port" comment "orca $user" >/dev/null
+        elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+            local rule="rule family=\"ipv4\" source address=\"$ip\" destination address=\"$address\" port port=\"$port\" protocol=\"tcp\" accept"
+            firewall-cmd -q --permanent --add-rich-rule="$rule"; firewall-cmd -q --add-rich-rule="$rule"
+        else
+            warn "no active ufw or firewalld, so every device that can reach $address can reach port $port"
+            return
+        fi
+        info "firewall: $ip may reach $address:$port"
+    done
+}
+
+cmd_onboard() {
+    need_root onboard
+    local user=${1:-}; [ -n "$user" ] || die "usage: onboard USER [--vm [ADMIN@]HOST[:PORT]]... [--client-ip IP]... [--expires 30m] [--push redacted|disabled] [setup options]"
+    shift
+    [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "bad user name: $user"
+    local expires=30m push=redacted vm ip key address port
+    local -a vms=() ips=() setup=()
+    while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || die "$1 needs a value"
+        case $1 in
+            --vm)        parse_vm "$2"; vms+=("$2") ;;
+            --client-ip) [[ "$2" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "bad --client-ip: $2"; ips+=("$2") ;;
+            --expires)   expires=$2 ;;
+            # "full" would send project names and what agents wrote to the push service.
+            --push)      push=$2; [[ "$push" = redacted || "$push" = disabled ]] || die "--push must be redacted or disabled" ;;
+            --port|--interface|--bind|--pairing-address) setup+=("$1" "$2") ;;
+            *) die "unknown option: $1" ;;
+        esac
+        shift 2
+    done
+
+    if ! id "$user" >/dev/null 2>&1; then info "creating account $user"; useradd -m -s /bin/bash "$user"; fi
+    if has_sudo "$user"; then warn "$user has sudo here, so every device they pair has it too"; fi
+
+    if [ ${#vms[@]} -gt 0 ]; then
+        command -v ssh-keygen >/dev/null || die "install the OpenSSH client first"
+        # No passphrase: a server without a screen has nobody to ask.
+        runuser -u "$user" -- env HOME="$(user_home "$user")" bash -c 'set -eu; cd; umask 077; mkdir -p .ssh
+            [ -f .ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -C "orca-$1" -f .ssh/id_ed25519' bash "$(hostname -s)" || die "could not create an SSH key for $user"
+        key=$(runuser -u "$user" -- cat "$(user_home "$user")/.ssh/id_ed25519.pub")
+        [[ "$key" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9._@-]*)?$ ]] || die "unexpected public key for $user"
+        for vm in "${vms[@]}"; do parse_vm "$vm"; prepare_vm "$user" "$key"; done
+    fi
+
+    # Before setup, so the server never runs with Orca's default of sending full content.
+    runuser -u "$user" -- env HOME="$(user_home "$user")" bash -c 'set -eu; f=$HOME/.config/systemd/user/$1; mkdir -p "$(dirname "$f")"
+        printf "[Service]\nEnvironment=ORCA_MOBILE_PUSH_MODE=%s\n" "$2" > "$f"' bash "$DROPIN" "$push"
+    cmd_setup "$user" ${setup[@]+"${setup[@]}"}
+    as_user "$user" systemctl --user daemon-reload
+    as_user "$user" systemctl --user restart "$UNIT"
+    address=$(unit_address "$(user_home "$user")")
+    port=$(sed -n 's/.*--port \([0-9]*\).*/\1/p' "$(user_home "$user")/.config/systemd/user/$UNIT" | head -1)
+    local i; for i in $(seq 60); do orca_rpc "$user" status.get null 5 >/dev/null 2>&1 && break; sleep 1; done
+
+    for vm in ${vms[@]+"${vms[@]}"}; do parse_vm "$vm"; add_vm_to_orca "$user"; done
+    open_firewall "$user" "$address" "$port" ${ips[@]+"${ips[@]}"}
+
+    local -a lifetime=()
+    if as_user "$user" "$BIN" pair --help 2>&1 | grep -q -- --expires; then lifetime=(--expires "$expires")
+    else warn "this Orca version cannot limit how long a pairing code works; revoke unused ones"; fi
+    echo; info "phone: connect WireGuard, then scan this in Orca Mobile"
+    cmd_pair "$user" --mobile ${lifetime[@]+"${lifetime[@]}"}
+    echo; info "computer: connect WireGuard, then paste this at Add server, or open the web link"
+    cmd_pair "$user" ${lifetime[@]+"${lifetime[@]}"}
 }
 
 cmd_remove() {
@@ -268,11 +463,12 @@ cmd_pair() {
     self_cli pair "$@" --address "$addr" --environment local
 }
 
-usage() { sed -n '2,22p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//'; }
 
 cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
     install-binary) cmd_install_binary "$@" ;;
+    onboard) cmd_onboard "$@" ;;
     setup)   cmd_setup "$@" ;;
     remove)  cmd_remove "$@" ;;
     update)  cmd_update "$@" ;;
