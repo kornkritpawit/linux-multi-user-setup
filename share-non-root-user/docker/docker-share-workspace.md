@@ -9,6 +9,7 @@
 | Rootful (กลุ่ม `docker`) | ผู้ดูแลเครื่อง | production และผู้ที่มี root อยู่แล้ว |
 | Rootless รายคน | เจ้าของคนเดียว | งานแยกกัน หรือมีความลับใน container |
 | **Rootless กลาง** (คู่มือนี้) | ทุกคนในกลุ่ม `dockershare` | ทีมที่ `compose up/down` stack เดียวกันใน `/workspace` |
+| [Rootless รายทีม](../path-access.md#6-docker-แยกตามทีม) | คนในกลุ่มของทีมนั้น | หลายทีมที่เข้าได้คนละ path |
 
 แบบรายคน ให้ลงแพ็กเกจตามข้อ 1 เปิด linger แล้วให้ผู้ใช้ login ผ่าน SSH และรัน `dockerd-rootless-setuptool.sh install --force` เอง
 
@@ -145,6 +146,7 @@ docker run --rm -v /workspace:/w busybox sh -c 'touch /w/.t && rm /w/.t && echo 
 - สมาชิก `dockershare` เห็นและคุม container ของกันทั้งหมด รวม environment, log, `exec` และการลบ ใครมีความลับให้ใช้ rootless รายคน
 - container อ่านทุกไฟล์ที่ `dockerdev` อ่านได้ home ของทุกคนจึงต้องเป็น `700`
 - root ใน container คือ `dockerdev` บน host ส่วน user อื่นใน container จะเป็น subuid ซึ่งเขียน `/workspace` ไม่ได้ และไฟล์ที่สร้างใน volume จะเป็นของเลข UID สูง ๆ image ที่ไม่ได้รันเป็น root อาจต้องใส่ `user: "0:0"` ใน compose
+- image, volume และไฟล์จาก container ไม่นับใน quota ของผู้ใช้ ต้อง[จำกัดพื้นที่ของ daemon แยก](../storage-quota.md#4-จำกัด-docker-กลาง)
 - เปิดพอร์ตต่ำกว่า 1024 ไม่ได้ ให้ใช้พอร์ตสูงแล้วส่งผ่าน [nginx](../nginx/README.md) และระบุ `127.0.0.1:8080:80` เพื่อไม่ให้พอร์ตเปิดออกทุก interface
 
 ## แก้ปัญหา

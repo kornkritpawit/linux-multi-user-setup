@@ -6,12 +6,15 @@
 |---|---|
 | เปิดเว็บผ่าน nginx และออก cert | [nginx/](nginx/README.md) |
 | ใช้ Docker ร่วมกันแบบ rootless | [docker/](docker/docker-share-workspace.md) |
+| แบ่งกลุ่มว่าใครใช้ path ไหนได้ | [path-access.md](path-access.md) |
+| จำกัดพื้นที่ดิสก์ กันดิสก์เต็ม | [storage-quota.md](storage-quota.md) |
+| จำกัดพื้นที่เมื่อใช้ VM (KVM, Cockpit, Proxmox) | [storage-vm.md](storage-vm.md) |
 
 ## สิทธิ์ที่เท่ากับ root
 
 อย่าให้สิ่งเหล่านี้กับผู้ใช้ทั่วไป แม้จะดูเหมือนสิทธิ์จำกัด
 
-- กลุ่ม `sudo`, `wheel`, `docker`, `lxd`, `disk`
+- กลุ่ม `sudo`, `wheel`, `docker`, `lxd`, `libvirt`, `disk`
 - สิทธิ์เขียน config ของ nginx, systemd unit, cron หรือสคริปต์ที่ root รัน
 - sudoers ที่อนุญาตคำสั่งซึ่งรันโปรแกรมอื่นต่อได้ เช่น `certbot`, `find`, `vim`, `less`, `tar`
 - สิทธิ์ใช้บัญชีอื่นที่มี sudo เช่น `sudo -u ADMIN` หรือ SSH key ของผู้ดูแล
@@ -27,6 +30,8 @@ sudo chmod 700 "/home/$NEW_USER"
 ตั้ง `chmod 700` เองเสมอ เพราะค่าเริ่มต้น (`HOME_MODE` ใน `/etc/login.defs`) ต่างกันในแต่ละ distro เช่น Ubuntu 24.04 เป็น `0750`
 
 บัญชีใหม่ยังไม่มีรหัสผ่านและใช้ SSH key เข้าได้เลย ถ้าจำเป็นต้องมีรหัสผ่าน ให้ใช้ `sudo passwd "$NEW_USER"` และบังคับเปลี่ยนครั้งแรกด้วย `sudo chage -d 0 "$NEW_USER"`
+
+ถ้าเครื่องตั้ง quota ไว้ ให้[กำหนดเพดานดิสก์](storage-quota.md#3-เมื่อเพิ่ม-แก้-หรือลบผู้ใช้)ของบัญชีใหม่ด้วย
 
 ## 2. SSH key
 
@@ -48,6 +53,8 @@ sudo sshd -T | grep -Ei '^(allow|deny)(users|groups)'
 ## 3. โฟลเดอร์ทำงานร่วม `/workspace`
 
 ให้สิทธิ์ผ่านกลุ่มเดียว ไม่ต้องไล่ใส่ ACL รายคนทุกครั้งที่มีผู้ใช้ใหม่
+
+ถ้าแต่ละทีมต้องเข้าได้คนละโฟลเดอร์ ให้ใช้ [path-access.md](path-access.md) แทนหัวข้อนี้
 
 ต้องมีคำสั่ง `setfacl` (แพ็กเกจ `acl`) filesystem ext4 และ XFS ใช้ได้เลย ส่วน ZFS ต้องตั้ง `acltype=posixacl` ที่ dataset ก่อน
 
